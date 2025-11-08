@@ -1,0 +1,93 @@
+version: '3.8'
+
+services:
+  # 1. سرویس اپلیکیشن (web)
+  web:
+    build: . # ساخت از روی Dockerfile موجود در همین مسیر
+    container_name: web_app
+    restart: always
+    environment:
+      # متغیرهای اتصال به دیتابیس (همان‌هایی که در app.py استفاده شد)
+      DB_HOST: db # نام سرویس دیتابیس
+      DB_NAME: mydatabase
+      DB_USER: myuser
+      DB_PASS: mypassword
+    volumes:
+      # ولوم برای ذخیره فایل‌های موقتی یا آپلودی اپلیکیشن
+      - app_data:/app/data
+    networks:
+      - internal_network # اتصال به شبکه داخلی
+    # محدودیت منابع
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5' # حداکثر 50 درصد از یک هسته
+          memory: 128M # حداکثر 128 مگابایت رم
+    # بررسی سلامت (Health Check) - گام 5
+    depends_on:
+      db:
+        condition: service_healthy # <--- منتظر بمان تا db سالم شود
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/"]
+      interval: 10s # <--- افزایش زمان بررسی
+      timeout: 5s
+      retries: 3
+      start_period: 15s # <--- زمان انتظار اولیه برای شروع اپلیکیشن
+
+  # 2. سرویس دیتابیس (db)
+  db:
+    image: postgres:14-alpine # استفاده از ایمیج سبک PostgreSQL
+    container_name: postgres_db
+    restart: always
+    environment:
+      POSTGRES_DB: mydatabase
+      POSTGRES_USER: myuser
+      POSTGRES_PASSWORD: mypassword
+    volumes:
+      # ولوم الزامی برای ذخیره داده‌های دیتابیس
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal_network # اتصال به شبکه داخلی، بدون دسترسی مستقیم از بیرون
+    # محدودیت منابع
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25' # حداکثر 25 درصد از یک هسته
+          memory: 256M # حداکثر 256 مگابایت رم
+    
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 3. سرویس وب سرور پروکسی (nginx) - گام 4
+  nginx:
+    image: nginx:alpine # استفاده از ایمیج سبک Nginx
+    container_name: nginx_proxy
+    volumes:
+      # مپ کردن فایل کانفیگ Nginx
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      # expose کردن پورت‌های درخواستی روی هاست
+      - "80:80"     # پورت پیش‌فرض
+      - "8000:8000" # برای روت /about
+      - "8001:8001" # برای روت /9912345678
+    networks:
+      - internal_network # اتصال به شبکه داخلی برای پروکسی کردن
+    # محدودیت منابع
+    deploy:
+      resources:
+        limits:
+          cpus: '0.1'
+          memory: 32M
+
+# تعریف ولوم‌های مورد نیاز
+volumes:
+  postgres_data:
+  app_data:
+
+# تعریف شبکه داخلی
+networks:
+  internal_network:
+    driver: bridge # استفاده از درایور bridge برای شبکه داخلی
